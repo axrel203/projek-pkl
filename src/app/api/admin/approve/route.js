@@ -60,23 +60,76 @@ export async function POST(req) {
 	const { bookId, approve = true } = body || {};
 	if (!bookId) return NextResponse.json({ message: 'bookId required' }, { status: 400 });
 
+	// Get admin ID from token
+	const token = req.headers.get('authorization')?.split(' ')[1];
+	const { verifyJwt } = require('@/lib/auth'); // Dynamic import to avoid circular dep if any
+	const payload = verifyJwt(token);
+	const adminId = payload?.sub ? Number(payload.sub) : null;
+
 	try {
+		let resultBook;
 		await withTransaction(async (client) => {
-			// Update buku approval flag
-			const updateResult = await client.query(
-				`UPDATE buku SET is_approved = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2`,
-				[approve === true, bookId]
-			);
-			if (updateResult.rowCount === 0) {
-				throw new Error('Book not found');
+			// 1. Get pending book
+			const pendingRes = await client.query(`SELECT * FROM buku_pending WHERE id = $1`, [bookId]);
+			if (pendingRes.rows.length === 0) {
+				throw new Error('Pending book not found');
+			}
+			const pending = pendingRes.rows[0];
+
+			if (pending.status !== 'pending') {
+				throw new Error('Book is not in pending status');
+			}
+
+			if (approve) {
+				// 2. Insert into buku
+				const insertRes = await client.query(`
+					INSERT INTO buku (
+						judul, penulis, penerbit, tahun_terbit, isbn, jumlah_halaman,
+						deskripsi, stok_tersedia, stok_total, sampul_buku, genre_id,
+						is_approved, created_at
+					) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, true, CURRENT_TIMESTAMP)
+					RETURNING *
+				`, [
+					pending.judul, pending.penulis, pending.penerbit, pending.tahun_terbit,
+					pending.isbn, pending.jumlah_halaman, pending.deskripsi,
+					pending.stok_tersedia, pending.stok_total, pending.sampul_buku,
+					pending.genre_id
+				]);
+				resultBook = insertRes.rows[0];
+				const newBookId = resultBook.id;
+
+				// 3. Copy tags
+				const tagsRes = await client.query(`SELECT tag_id FROM buku_pending_tags WHERE buku_pending_id = $1`, [bookId]);
+				for (const tagRow of tagsRes.rows) {
+					await client.query(`
+						INSERT INTO buku_tags (buku_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
+					`, [newBookId, tagRow.tag_id]);
+				}
+
+				// 4. Update pending status
+				await client.query(`
+					UPDATE buku_pending 
+					SET status = 'approved', disetujui_oleh = $1, updated_at = CURRENT_TIMESTAMP 
+					WHERE id = $2
+				`, [adminId, bookId]);
+			} else {
+				// Reject
+				await client.query(`
+					UPDATE buku_pending 
+					SET status = 'rejected', disetujui_oleh = $1, updated_at = CURRENT_TIMESTAMP 
+					WHERE id = $2
+				`, [adminId, bookId]);
 			}
 		});
 
-		const result = await db.query(`SELECT * FROM buku WHERE id = $1`, [bookId]);
-		if (result.rows.length === 0) return NextResponse.json({ message: 'Not found' }, { status: 404 });
-		const row = result.rows[0];
-		return NextResponse.json({ id: row.id, isApproved: !!row.is_approved });
+		if (approve && resultBook) {
+			return NextResponse.json({ success: true, message: 'Book approved and published', book: resultBook });
+		} else {
+			return NextResponse.json({ success: true, message: 'Book rejected' });
+		}
+
 	} catch (error) {
+		console.error('Approve error:', error);
 		return NextResponse.json({ message: 'Approve failed', error: error.message }, { status: 500 });
 	}
 }

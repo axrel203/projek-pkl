@@ -13,7 +13,7 @@ function getDatabaseConfig() {
 			port: process.env.DB_PORT || 5432,
 			database: process.env.DB_NAME || 'perpustakaan',
 			user: process.env.DB_USER || 'postgres',
-			password: process.env.DB_PASSWORD || 'password',
+			password: process.env.DB_PASSWORD || 'postgres',
 		};
 	}
 	// Parse DATABASE_URL if provided

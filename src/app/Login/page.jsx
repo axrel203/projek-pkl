@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { apiFetch } from "@/lib/api-client";
 import { setToken, setUser, clearAuth, getUser } from "@/lib/client-auth";
 import Image from "next/image";
@@ -39,7 +39,13 @@ export default function LoginPage() {
     }
   }
 
-  const currentUser = getUser();
+  const [currentUser, setCurrentUser] = useState(null);
+
+
+
+  useEffect(() => {
+    setCurrentUser(getUser());
+  }, []);
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[#f4f8fb] p-6">
